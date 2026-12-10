@@ -1,5 +1,4 @@
 'use strict';
-console.clear();
 
 // This is a prime example of what starts out as a simple project
 // and snowballs way beyond its intended size. It's a little clunky
@@ -25,6 +24,8 @@ const MAX_WIDTH = 7680;
 const MAX_HEIGHT = 4320;
 const GRAVITY = 0.9; // Acceleration in px/s
 let simSpeed = 1;
+// 最近一帧的间隔（毫秒）：手动点击的烟花按它试算上升时间，落点才准
+let lastFrameTime = 16.6667;
 
 function getDefaultScaleFactor() {
 	if (IS_MOBILE) return 0.9;
@@ -35,6 +36,10 @@ function getDefaultScaleFactor() {
 // Width/height values that take scale into account.
 // USE THESE FOR DRAWING POSITIONS
 let stageW, stageH;
+let skylineHeight = 0;
+// 烟花的光照在人物和猫身上：比天空亮一些才看得出来
+const FIRELIGHT_GAIN = 2.5;
+let lastFirelight = '';
 
 // All quality globals will be overwritten and updated via `configDidUpdate`.
 let quality = 1;
@@ -56,6 +61,7 @@ const COLOR = {
 	Blue: '#1e7fff',
 	Purple: '#e60aff',
 	Gold: '#ffbf36',
+	Pink: '#ff6fa5',
 	White: '#ffffff'
 };
 
@@ -135,15 +141,19 @@ const store = {
 			skyLighting: SKY_LIGHT_NORMAL + '',
 			hideControls: IS_HEADER,
 			longExposure: false,
+			particles: false,
 			scaleFactor: getDefaultScaleFactor()
 		}
 	},
 
-	setState(nextState) {
+	// `options.persist === false` 时只更新内存里的状态，不写入 localStorage（自动画质用）
+	setState(nextState, options) {
 		const prevState = this.state;
 		this.state = Object.assign({}, this.state, nextState);
 		this._dispatch(prevState);
-		this.persist();
+		if (!options || options.persist !== false) {
+			this.persist();
+		}
 	},
 
 	subscribe(listener) {
@@ -174,6 +184,13 @@ const store = {
 					config.skyLighting = data.skyLighting;
 					config.scaleFactor = data.scaleFactor;
 					break;
+				case '1.3':
+					config.quality = data.quality;
+					config.size = data.size;
+					config.skyLighting = data.skyLighting;
+					config.scaleFactor = data.scaleFactor;
+					config.particles = !!data.particles;
+					break;
 				default:
 					throw new Error('version switch should be exhaustive');
 			}
@@ -202,21 +219,33 @@ const store = {
 
 	persist() {
 		const config = this.state.config;
-		localStorage.setItem('cm_fireworks_data', JSON.stringify({
-			schemaVersion: '1.2',
-			data: {
-				quality: config.quality,
-				size: config.size,
-				skyLighting: config.skyLighting,
-				scaleFactor: config.scaleFactor
-			}
-		}));
+		try {
+			localStorage.setItem('cm_fireworks_data', JSON.stringify({
+				schemaVersion: '1.3',
+				data: {
+					quality: config.quality,
+					size: config.size,
+					skyLighting: config.skyLighting,
+					scaleFactor: config.scaleFactor,
+					particles: config.particles
+				}
+			}));
+		}
+		catch (e) {
+			// 隐私模式等场景下 localStorage 不可用：设置只在本次会话内生效
+		}
 	}
 };
 
 
 if (!IS_HEADER) {
-	store.load();
+	try {
+		store.load();
+	}
+	catch (e) {
+		// 存档损坏或 localStorage 不可用：用默认配置
+		console.warn('Failed to load saved config, using defaults:', e);
+	}
 }
 
 // Actions
@@ -252,11 +281,11 @@ function toggleMenu(toggle) {
 	}
 }
 
-function updateConfig(nextConfig) {
+function updateConfig(nextConfig, options) {
 	nextConfig = nextConfig || getConfigFromDOM();
 	store.setState({
 		config: Object.assign({}, store.state.config, nextConfig)
-	});
+	}, options);
 
 	configDidUpdate();
 }
@@ -272,6 +301,11 @@ function configDidUpdate() {
 
 	if (skyLightingSelector() === SKY_LIGHT_NONE) {
 		appNodes.canvasContainer.style.backgroundColor = '#000';
+		// 天空照明关掉时，人物身上也没有烟花的光
+		if (appNodes.couple) {
+			appNodes.couple.style.setProperty('--firelight', '0, 0, 0');
+			appNodes.couple.style.setProperty('--firelight-soft', '0, 0, 0');
+		}
 	}
 
 	Spark.drawWidth = quality === QUALITY_HIGH ? 0.75 : 1;
@@ -337,6 +371,10 @@ const helpContent = {
 	longExposure: {
 		header: '打开快门',
 		body: '实验效果可以保留长时间的光线，类似于保持相机快门打开。'
+	},
+	particles: {
+		header: '漂浮粒子',
+		body: '在屏幕上飘动的小圆点，默认关闭。'
 	}
 };
 
@@ -350,7 +388,8 @@ const nodeKeyToHelpKey = {
 	finaleModeLabel: 'finaleMode',
 	hideControlsLabel: 'hideControls',
 	fullscreenLabel: 'fullscreen',
-	longExposureLabel: 'longExposure'
+	longExposureLabel: 'longExposure',
+	particlesLabel: 'particles'
 };
 
 
@@ -364,6 +403,7 @@ const appNodes = {
 	pauseBtn: '.pause-btn',
 	pauseBtnSVG: '.pause-btn use',
 	soundBtn: '.sound-btn',
+	settingsBtn: '.settings-btn',
 	soundBtnSVG: '.sound-btn use',
 	shellType: '.shell-type',
 	shellTypeLabel: '.shell-type-label',
@@ -387,6 +427,10 @@ const appNodes = {
 	fullscreenLabel: '.fullscreen-label',
 	longExposure: '.long-exposure',
 	longExposureLabel: '.long-exposure-label',
+	particles: '.particles',
+	particlesLabel: '.particles-label',
+	skyline: '.skyline',
+	couple: '.couple',
 
 	// Help UI
 	helpModal: '.help-modal',
@@ -428,6 +472,7 @@ function renderApp(state) {
 	appNodes.hideControls.checked = state.config.hideControls;
 	appNodes.fullscreen.checked = state.fullscreen;
 	appNodes.longExposure.checked = state.config.longExposure;
+	appNodes.particles.checked = state.config.particles;
 	appNodes.scaleFactor.value = state.config.scaleFactor.toFixed(2);
 
 	appNodes.menuInnerWrap.style.opacity = state.openHelpTopic ? 0.12 : 1;
@@ -469,6 +514,7 @@ function getConfigFromDOM() {
 		finale: appNodes.finaleMode.checked,
 		skyLighting: appNodes.skyLighting.value,
 		longExposure: appNodes.longExposure.checked,
+		particles: appNodes.particles.checked,
 		hideControls: appNodes.hideControls.checked,
 		// Store value as number.
 		scaleFactor: parseFloat(appNodes.scaleFactor.value)
@@ -476,17 +522,23 @@ function getConfigFromDOM() {
 };
 
 const updateConfigNoEvent = () => updateConfig();
-appNodes.quality.addEventListener('input', updateConfigNoEvent);
+// 用户手动改过画质或规模后，不再自动调整
+appNodes.quality.addEventListener('input', () => {
+	autoQuality.enabled = false;
+	updateConfig();
+});
 appNodes.shellType.addEventListener('input', updateConfigNoEvent);
 appNodes.shellSize.addEventListener('input', updateConfigNoEvent);
 appNodes.autoLaunch.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.finaleMode.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.skyLighting.addEventListener('input', updateConfigNoEvent);
 appNodes.longExposure.addEventListener('click', () => setTimeout(updateConfig, 0));
+appNodes.particles.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.hideControls.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.fullscreen.addEventListener('click', () => setTimeout(toggleFullscreen, 0));
 // Changing scaleFactor requires triggering resize handling code as well.
 appNodes.scaleFactor.addEventListener('input', () => {
+	autoQuality.enabled = false;
 	updateConfig();
 	handleResize();
 });
@@ -496,6 +548,13 @@ Object.keys(nodeKeyToHelpKey).forEach(nodeKey => {
 	appNodes[nodeKey].addEventListener('click', () => {
 		store.setState({ openHelpTopic: helpKey });
 	});
+});
+
+// 点设置面板的空白处关闭面板（点表单、标题、文字不算）
+appNodes.menu.addEventListener('click', event => {
+	if (event.target === appNodes.menu || event.target === appNodes.menuInnerWrap) {
+		toggleMenu(false);
+	}
 });
 
 appNodes.helpModalCloseBtn.addEventListener('click', () => {
@@ -582,7 +641,6 @@ const crysanthemumShell = (size=1) => {
 	const streamers = !pistil && color !== COLOR.White && Math.random() < 0.42;
 	let starDensity = glitter ? 1.1 : 1.25;
 	if (isLowQuality) starDensity *= 0.8;
-	if (isHighQuality) starDensity = 1.2;
 	return {
 		shellSize: size,
 		spreadSize: 300 + size * 100,
@@ -754,6 +812,8 @@ const horsetailShell = (size=1) => {
 };
 
 function randomShellName() {
+	// 偶尔来一颗心形
+	if (Math.random() < 0.07) return 'Heart';
 	return Math.random() < 0.5 ? 'Crysanthemum' : shellNames[(Math.random() * (shellNames.length - 1) + 1) | 0 ];
 }
 
@@ -784,6 +844,19 @@ function randomFastShell() {
 }
 
 
+// 心形：星星沿心形曲线向外飞，炸开后是一颗心
+const heartShell = (size=1) => ({
+	shellSize: size,
+	spreadSize: 300 + size * 110,
+	starCount: 54,
+	starLife: 1300 + size * 160,
+	starLifeVariation: 0.1,
+	color: COLOR.Pink,
+	glitter: 'light',
+	glitterColor: COLOR.White,
+	heart: true
+});
+
 const shellTypes = {
 	'Random': randomShell,
 	'Crackle': crackleShell,
@@ -792,6 +865,7 @@ const shellTypes = {
 	'Falling Leaves': fallingLeavesShell,
 	'Floral': floralShell,
 	'Ghost': ghostShell,
+	'Heart': heartShell,
 	'Horse Tail': horsetailShell,
 	'Palm': palmShell,
 	'Ring': ringShell,
@@ -801,11 +875,31 @@ const shellTypes = {
 
 const shellNames = Object.keys(shellTypes);
 
+// 烟花类型在菜单里显示的中文名（选项的值仍是英文，内部逻辑不变）
+const shellLabels = {
+	'Random': '随机',
+	'Crackle': '爆裂',
+	'Crossette': '十字分裂',
+	'Crysanthemum': '菊花',
+	'Falling Leaves': '落叶',
+	'Floral': '花束',
+	'Ghost': '幽灵',
+	'Heart': '心形',
+	'Horse Tail': '马尾',
+	'Palm': '棕榈',
+	'Ring': '光环',
+	'Strobe': '频闪',
+	'Willow': '垂柳'
+};
+
 function init() {
 	setTimeout(()=>{
 		// Remove loading state
 		document.querySelector('.loading-init').remove();
 		appNodes.stageContainer.classList.remove('remove');
+		// 舞台从隐藏变成显示后，按钮位置和天际线高度才是真的
+		measureControls();
+		handleResize();
 
 		// Populate dropdowns
 		function setOptionsForSelect(node, options) {
@@ -814,7 +908,7 @@ function init() {
 
 		// shell type
 		let options = '';
-		shellNames.forEach(opt => options += `<option value="${opt}">${opt}</option>`);
+		shellNames.forEach(opt => options += `<option value="${opt}">${shellLabels[opt] || opt}</option>`);
 		appNodes.shellType.innerHTML = options;
 		// shell size
 		options = '';
@@ -842,6 +936,8 @@ function init() {
 
 		// Begin simulation
 		togglePause(false);
+		// 刚开始的几秒在解码音频、连着放烟花，帧率不作数
+		autoQuality.warmupUntil = performance.now() + 3000;
 
 		// initial render
 		renderApp(store.state);
@@ -892,11 +988,13 @@ function launchShellFromConfig(event) {
 	const shell = new Shell(shellFromConfig(shellSizeSelector()));
 	const w = mainStage.width;
 	const h = mainStage.height;
+	// 落点对准点击位置：舞台坐标 = 画布坐标 / 规模
+	const scaleFactor = scaleFactorSelector();
 
-	shell.launch(
-		event ? event.x / w : getRandomShellPositionH(),
-		event ? 1 - event.y / h : getRandomShellPositionV()
-	);
+	shell.launch(event.x / w, 1 - event.y / h, {
+		x: event.x / scaleFactor,
+		y: event.y / scaleFactor
+	});
 }
 
 
@@ -1018,8 +1116,8 @@ function seqPyramid() {
 
 function seqSmallBarrage() {
 	seqSmallBarrage.lastCalled = Date.now();
-	const barrageCount = IS_DESKTOP ? 11 : 5;
-	const specialIndex = IS_DESKTOP ? 3 : 1;
+	const barrageCount = IS_DESKTOP ? 11 : 7;
+	const specialIndex = 3;
 	const shellSize = Math.max(0, shellSizeSelector() - 2);
 	const randomMainShell = Math.random() < 0.78 ? crysanthemumShell : ringShell;
 	const randomSpecialShell = randomFastShell();
@@ -1059,7 +1157,7 @@ function seqSmallBarrage() {
 
 	return 3400 + barrageCount * 120;
 }
-seqSmallBarrage.cooldown = 15000;
+seqSmallBarrage.cooldown = 10000;
 seqSmallBarrage.lastCalled = Date.now();
 
 
@@ -1075,6 +1173,21 @@ const sequences = [
 let isFirstSeq = true;
 const finaleCount = 32;
 let currentFinaleCount = 0;
+
+// 自动发射的节奏：舒缓 → 高潮 → 收尾，循环往复
+const SHOW_CALM_MS = 36000;      // 舒缓段：单发为主
+const SHOW_CLIMAX_MS = 9000;     // 高潮段：小弹幕开场，然后连发
+const SHOW_CYCLE_MS = SHOW_CALM_MS + SHOW_CLIMAX_MS + 7000; // 之后 7 秒收尾
+let showClock = 0;
+let showPhase = 'calm';
+
+function getShowPhase() {
+	const t = showClock % SHOW_CYCLE_MS;
+	if (t < SHOW_CALM_MS) return 'calm';
+	if (t < SHOW_CALM_MS + SHOW_CLIMAX_MS) return 'climax';
+	return 'afterglow';
+}
+
 function startSequence() {
 	if (isFirstSeq) {
 		isFirstSeq = false;
@@ -1100,6 +1213,34 @@ function startSequence() {
 		}
 	}
 
+	// 节奏：舒缓 → 高潮 → 收尾
+	const phase = getShowPhase();
+	const phaseChanged = phase !== showPhase;
+	showPhase = phase;
+
+	if (phase === 'climax') {
+		if (phaseChanged) {
+			// 高潮开场：一轮小弹幕
+			seqSmallBarrage();
+			return 1200;
+		}
+		// 连发
+		const shellType = randomFastShell();
+		const size = getRandomShellSize();
+		new Shell(shellType(size.size)).launch(size.x, size.height);
+		return 170 + Math.random() * 120;
+	}
+
+	if (phase === 'afterglow') {
+		if (phaseChanged) {
+			// 收尾：居中一发大的
+			const shell = new Shell(shellFromConfig(shellSizeSelector()));
+			shell.launch(0.5 + (Math.random() * 0.2 - 0.1), 0.5);
+			return 4500;
+		}
+		return 3000;
+	}
+
 	const rand = Math.random();
 
 	if (rand < 0.08 && Date.now() - seqSmallBarrage.lastCalled > seqSmallBarrage.cooldown) {
@@ -1121,27 +1262,72 @@ function startSequence() {
 	}
 }
 
+// 跨年倒数最后 10 秒：每秒放一发，位置在中间偏上
+function onCountdownTick(secondsLeft) {
+	if (!isRunning()) return;
+	const size = getRandomShellSize();
+	new Shell(shellFromConfig(size.size)).launch(0.5 + (Math.random() * 0.3 - 0.15), 0.6 + Math.random() * 0.2);
+}
+
+// 跨年那一刻的齐射：金字塔开场，两轮小弹幕，再连发约 5 秒
+function startNewYearShow() {
+	seqPyramid();
+	// 零点放几颗心
+	setTimeout(() => { new Shell(heartShell(3)).launch(0.5, 0.72); }, 500);
+	setTimeout(() => {
+		new Shell(heartShell(2)).launch(0.28, 0.6);
+		new Shell(heartShell(2)).launch(0.72, 0.6);
+	}, 2100);
+	setTimeout(seqSmallBarrage, 1300);
+	setTimeout(seqSmallBarrage, 2600);
+	for (let i = 0; i < 20; i++) {
+		setTimeout(() => {
+			const shellType = randomFastShell();
+			const size = getRandomShellSize();
+			new Shell(shellType(size.size)).launch(size.x, size.height);
+		}, 3200 + i * 250);
+	}
+}
+
 
 let activePointerCount = 0;
 let isUpdatingSpeed = false;
 
+// 顶部三个按钮的点击区域直接从 DOM 量出来，CSS 怎么调（安全区留白、按钮大小）都不用改这里
+let controlHitAreas = [];
+
+function measureControls() {
+	const canvasRect = mainStage.canvas.getBoundingClientRect();
+	controlHitAreas = [
+		{ node: appNodes.pauseBtn, action: togglePause },
+		{ node: appNodes.soundBtn, action: toggleSound },
+		{ node: appNodes.settingsBtn, action: toggleMenu }
+	].map(({ node, action }) => {
+		const rect = node.getBoundingClientRect();
+		return {
+			action,
+			left: rect.left - canvasRect.left,
+			top: rect.top - canvasRect.top,
+			right: rect.right - canvasRect.left,
+			bottom: rect.bottom - canvasRect.top
+		};
+	});
+}
+
 function handlePointerStart(event) {
 	activePointerCount++;
-	const btnSize = 50;
 
-	if (event.y < btnSize) {
-		if (event.x < btnSize) {
-			togglePause();
-			return;
+	// 顶部按钮所在的横条：点中按钮就触发，没点中也不发射烟花
+	const bandBottom = controlHitAreas.length ? controlHitAreas[0].bottom : 0;
+	if (event.y < bandBottom) {
+		const control = controlHitAreas.find(area =>
+			event.x >= area.left && event.x <= area.right &&
+			event.y >= area.top && event.y <= area.bottom
+		);
+		if (control) {
+			control.action();
 		}
-		if (event.x > mainStage.width/2 - btnSize/2 && event.x < mainStage.width/2 + btnSize/2) {
-			toggleSound();
-			return;
-		}
-		if (event.x > mainStage.width - btnSize) {
-			toggleMenu();
-			return;
-		}
+		return;
 	}
 
 	if (!isRunning()) return;
@@ -1156,7 +1342,11 @@ function handlePointerStart(event) {
 
 function handlePointerEnd(event) {
 	activePointerCount--;
-	isUpdatingSpeed = false;
+	if (isUpdatingSpeed) {
+		isUpdatingSpeed = false;
+		// 松手后恢复正常速度
+		simSpeed = 1;
+	}
 }
 
 function handlePointerMove(event) {
@@ -1203,17 +1393,9 @@ function handleResize() {
 	const scaleFactor = scaleFactorSelector();
 	stageW = containerW / scaleFactor;
 	stageH = containerH / scaleFactor;
-	var particleCanvas = document.getElementById("particle-canvas");
-	particleCanvas.width = containerW;
-	particleCanvas.height = containerH;
-
-	var countdownCanvas = document.getElementById("countdownCanvas");
-	countdownCanvas.width = containerW;
-	countdownCanvas.height = containerH
-
-	var canvasTips = document.getElementById("canvas-tips");
-	canvasTips.width = containerW;
-	canvasTips.height = containerH
+	// 底部天际线占的高度（舞台坐标），慢动作进度条要画在它上面
+	skylineHeight = (appNodes.skyline ? appNodes.skyline.offsetHeight : 0) / scaleFactor;
+	measureControls();
 }
 
 // Compute initial dimensions
@@ -1257,7 +1439,10 @@ function updateGlobals(timeStep, lag) {
 
 	// auto launch shells
 	if (store.state.config.autoLaunch) {
+		showClock += timeStep;
 		autoLaunchTime -= timeStep;
+		// 节奏切换时不等原来的计时，立刻开始
+		if (getShowPhase() !== showPhase) autoLaunchTime = 0;
 		if (autoLaunchTime <= 0) {
 			autoLaunchTime = startSequence() * 1.25;
 		}
@@ -1266,6 +1451,7 @@ function updateGlobals(timeStep, lag) {
 
 
 function update(frameTime, lag) {
+	lastFrameTime = frameTime;
 	if (!isRunning()) return;
 
 	const width = stageW;
@@ -1461,7 +1647,8 @@ function render(speed) {
 		const speedBarHeight = 6;
 		mainCtx.globalAlpha = speedBarOpacity;
 		mainCtx.fillStyle = COLOR.Blue;
-		mainCtx.fillRect(0, height - speedBarHeight, width * simSpeed, speedBarHeight);
+		// 画在天际线上方，别被挡住
+		mainCtx.fillRect(0, height - skylineHeight - speedBarHeight - 4, width * simSpeed, speedBarHeight);
 		mainCtx.globalAlpha = 1;
 	}
 
@@ -1477,7 +1664,7 @@ const currentSkyColor = { r: 0, g: 0, b: 0 };
 const targetSkyColor = { r: 0, g: 0, b: 0 };
 function colorSky(speed) {
 	// The maximum r, g, or b value that will be used (255 would represent no maximum)
-	const maxSkySaturation = skyLightingSelector() * 15;
+	const maxSkySaturation = skyLightingSelector() * 20;
 	// How many stars are required in total to reach maximum sky brightness
 	const maxStarCount = 500;
 	let totalStarCount = 0;
@@ -1513,9 +1700,123 @@ function colorSky(speed) {
 	currentSkyColor.b += (targetSkyColor.b - currentSkyColor.b) / colorChange * speed;
 
 	appNodes.canvasContainer.style.backgroundColor = `rgb(${currentSkyColor.r | 0}, ${currentSkyColor.g | 0}, ${currentSkyColor.b | 0})`;
+	// 烟花的光也照在人物和猫身上
+	if (appNodes.couple) {
+		const r = Math.min(255, currentSkyColor.r * FIRELIGHT_GAIN) | 0;
+		const g = Math.min(255, currentSkyColor.g * FIRELIGHT_GAIN) | 0;
+		const b = Math.min(255, currentSkyColor.b * FIRELIGHT_GAIN) | 0;
+		// 柔光去掉一部分饱和度，铺在身上才不会像一张色块
+		const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+		const light = `${r}, ${g}, ${b}`;
+		const soft = [r, g, b].map(v => (v * 0.6 + lum * 0.4) | 0).join(', ');
+		if (light !== lastFirelight) {
+			lastFirelight = light;
+			appNodes.couple.style.setProperty('--firelight', light);
+			appNodes.couple.style.setProperty('--firelight-soft', soft);
+		}
+	}
+}
+
+// 自适应画质
+// ------------
+// 帧率连续偏低时自动降一档：先降画质，再降渲染分辨率。自动调整不写入 localStorage。
+// 如果降档后帧率没有明显提升（说明瓶颈不在渲染，比如 30Hz 屏幕或省电模式），就恢复原档并停止调整。
+const autoQuality = {
+	enabled: true,
+	windowMs: 2000,        // 每个采样窗口 2 秒
+	minFps: 45,            // 低于这个帧率算卡
+	slowWindowsNeeded: 2,  // 连续两个窗口都卡才降档
+	sampleTime: 0,
+	sampleFrames: 0,
+	slowWindows: 0,
+	lastStamp: 0,
+	warmupUntil: 0,
+	pendingCheck: null
+};
+
+const SCALE_STEPS = [1.0, 0.9, 0.75, 0.62, 0.5];
+
+function applyAutoConfig(nextConfig) {
+	updateConfig(nextConfig, { persist: false });
+	if ('scaleFactor' in nextConfig) {
+		handleResize();
+	}
+}
+
+function stepDownQuality() {
+	const config = store.state.config;
+	const quality = qualitySelector();
+
+	if (quality > QUALITY_LOW) {
+		return { quality: String(quality - 1) };
+	}
+
+	const nextScale = SCALE_STEPS.find(scale => scale < config.scaleFactor - 0.001);
+	if (nextScale) {
+		return { scaleFactor: nextScale };
+	}
+
+	// 已经是最低档
+	return null;
+}
+
+function monitorPerformance() {
+	if (!autoQuality.enabled || !isRunning() || document.hidden) {
+		autoQuality.sampleTime = 0;
+		autoQuality.sampleFrames = 0;
+		autoQuality.lastStamp = 0;
+		return;
+	}
+
+	const stamp = performance.now();
+	const delta = stamp - autoQuality.lastStamp;
+	autoQuality.lastStamp = stamp;
+
+	// 第一次进入、刚从后台切回来、偶发长帧、刚启动：重新开始采样
+	if (delta <= 0 || delta > 250 || stamp < autoQuality.warmupUntil) {
+		autoQuality.sampleTime = 0;
+		autoQuality.sampleFrames = 0;
+		return;
+	}
+
+	autoQuality.sampleTime += delta;
+	autoQuality.sampleFrames += 1;
+	if (autoQuality.sampleTime < autoQuality.windowMs) return;
+
+	const fps = autoQuality.sampleFrames * 1000 / autoQuality.sampleTime;
+	autoQuality.sampleTime = 0;
+	autoQuality.sampleFrames = 0;
+
+	// 上一次降档后的验收窗口
+	if (autoQuality.pendingCheck) {
+		const { fpsBefore, revert } = autoQuality.pendingCheck;
+		autoQuality.pendingCheck = null;
+		if (fps < fpsBefore * 1.15) {
+			// 降了也没用：恢复原档，不再自动调整
+			applyAutoConfig(revert);
+			autoQuality.enabled = false;
+		}
+		autoQuality.slowWindows = 0;
+		return;
+	}
+
+	autoQuality.slowWindows = fps < autoQuality.minFps ? autoQuality.slowWindows + 1 : 0;
+	if (autoQuality.slowWindows < autoQuality.slowWindowsNeeded) return;
+	autoQuality.slowWindows = 0;
+
+	const next = stepDownQuality();
+	if (!next) return;
+
+	const revert = {};
+	Object.keys(next).forEach(key => {
+		revert[key] = store.state.config[key];
+	});
+	autoQuality.pendingCheck = { fpsBefore: fps, revert };
+	applyAutoConfig(next);
 }
 
 mainStage.addEventListener('ticker', update);
+mainStage.addEventListener('ticker', monitorPerformance);
 
 
 // Helper used to semi-randomly spread particles over an arc
@@ -1687,6 +1988,41 @@ function crackleEffect(star) {
  * floral:
  * crackle:
  */
+// 手动点击的烟花：按当前帧间隔一步步试算，返回正好飞到落点高度所需的初速度和时间（毫秒）。
+// 物理步进和帧率有关，原来的经验公式在帧率变化时落点会偏。
+function solveFlight(distance, velocity) {
+	const frameMs = lastFrameTime;
+	const lag = frameMs / 16.6667;
+	const drag = 1 - (1 - Star.airDragHeavy) * lag;
+	const gAcc = (frameMs / 1000) * GRAVITY;
+
+	// 初速度每次加 1%，直到上升途中够得到落点
+	for (let k = 1; k <= 1.5; k += 0.01) {
+		let risen = 0;
+		let speed = velocity * k;
+		let time = 0;
+		while (risen < distance && speed > 0 && time < 10000) {
+			risen += speed * lag;
+			speed = speed * drag - gAcc;
+			time += frameMs;
+		}
+		if (risen >= distance) {
+			return { velocity: velocity * k, time };
+		}
+	}
+
+	// 兜底：按原初速度飞到最高点
+	let risen = 0;
+	let speed = velocity;
+	let time = 0;
+	while (speed > 0 && time < 10000) {
+		risen += speed * lag;
+		speed = speed * drag - gAcc;
+		time += frameMs;
+	}
+	return { velocity, time };
+}
+
 class Shell {
 	constructor(options) {
 		Object.assign(this, options);
@@ -1696,13 +2032,15 @@ class Shell {
 
 		// Set default starCount if needed, will be based on shell size and scale exponentially, like a sphere's surface area.
 		if (!this.starCount) {
-			const density = options.starDensity || 1;
+			// 高画质：星星数量加 25%
+			const density = (options.starDensity || 1) * (isHighQuality ? 1.25 : 1);
 			const scaledSize = this.spreadSize / 54;
 			this.starCount = Math.max(6, scaledSize * scaledSize * density);
 		}
 	}
 
-	launch(position, launchHeight) {
+	// `target` 是舞台坐标的精确落点（手动点击时用）；给了就以它为准，不再做边距压缩
+	launch(position, launchHeight, target) {
 		const width = stageW;
 		const height = stageH;
 		// Distance from sides of screen to keep shells.
@@ -1714,23 +2052,29 @@ class Shell {
 		// Minimum burst height in px
 		const minHeight = height - height * minHeightPercent;
 
-		const launchX = position * (width - hpad * 2) + hpad;
+		const launchX = target ? target.x : position * (width - hpad * 2) + hpad;
 		const launchY = height;
-		const burstY = minHeight - (launchHeight * (minHeight - vpad));
+		const burstY = target
+			? MyMath.clamp(target.y, vpad, minHeight)
+			: minHeight - (launchHeight * (minHeight - vpad));
 
 		const launchDistance = launchY - burstY;
 		// Using a custom power curve to approximate Vi needed to reach launchDistance under gravity and air drag.
 		// Magic numbers came from testing.
 		const launchVelocity = Math.pow(launchDistance * 0.04, 0.64);
+		// 手动点击的烟花：试算初速度和上升时间，让彗星正好飞到落点高度
+		const flight = target && !this.horsetail ? solveFlight(launchDistance, launchVelocity) : null;
 
 		const comet = this.comet = Star.add(
 			launchX,
 			launchY,
 			typeof this.color === 'string' && this.color !== 'random' ? this.color : COLOR.White,
 			Math.PI,
-			launchVelocity * (this.horsetail ? 1.2 : 1),
-			// Hang time is derived linearly from Vi; exact number came from testing
-			launchVelocity * (this.horsetail ? 100 : 400)
+			flight ? flight.velocity : launchVelocity * (this.horsetail ? 1.2 : 1),
+			flight
+				? flight.time
+				// Hang time is derived linearly from Vi; exact number came from testing
+				: launchVelocity * (this.horsetail ? 100 : 400)
 		);
 
 		// making comet "heavy" limits air drag
@@ -1739,7 +2083,7 @@ class Shell {
 		comet.spinRadius = MyMath.random(0.32, 0.85);
 		comet.sparkFreq = 32 / quality;
 		if (isHighQuality) comet.sparkFreq = 8;
-		comet.sparkLife = 320;
+		comet.sparkLife = isHighQuality ? 480 : 320;
 		comet.sparkLifeVariation = 3;
 		if (this.glitter === 'willow' || this.fallingLeaves) {
 			comet.sparkFreq = 20 / quality;
@@ -1827,6 +2171,8 @@ class Shell {
 
 		// Apply quality to spark count
 		sparkFreq = sparkFreq / quality;
+		// 高画质：拖尾更长
+		if (isHighQuality && sparkLife) sparkLife *= 1.25;
 
 		// Star factory for primary burst, pistils, and streamers.
 		let firstStar = true;
@@ -1884,8 +2230,19 @@ class Shell {
 				color = this.color;
 			}
 
+			// 心形：每颗星的方向和速度都取自心形曲线
+			if (this.heart) {
+				const count = this.starCount;
+				const maxDist = 17.5;
+				for (let i = 0; i < count; i++) {
+					const t = i / count * PI_2;
+					const hx = 16 * Math.pow(Math.sin(t), 3);
+					const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+					starFactory(Math.atan2(hx, hy), Math.sqrt(hx * hx + hy * hy) / maxDist);
+				}
+			}
 			// Rings have positional randomness, but are rotated randomly
-			if (this.ring) {
+			else if (this.ring) {
 				const ringStartAngle = Math.random() * Math.PI;
 				const ringSquash = Math.pow(Math.random(), 2) * 0.85 + 0.15;;
 
@@ -2128,7 +2485,7 @@ const Spark = {
 
 
 const soundManager = {
-	baseURL: 'https://s3-us-west-2.amazonaws.com/s.cdpn.io/329180/',
+	baseURL: 'audio/',
 	ctx: new (window.AudioContext || window.webkitAudioContext),
 	sources: {
 		lift: {
@@ -2196,8 +2553,9 @@ const soundManager = {
 				const promise = fetch(fileURL)
 					.then(checkStatus)
 					.then(response => response.arrayBuffer())
-					.then(data => new Promise(resolve => {
-						this.ctx.decodeAudioData(data, resolve);
+					.then(data => new Promise((resolve, reject) => {
+						// 解码失败也要 reject，否则加载界面会一直卡住
+						this.ctx.decodeAudioData(data, resolve, reject);
 					}));
 
 				filePromises.push(promise);
@@ -2259,6 +2617,11 @@ const soundManager = {
 
 		if (!source) {
 			throw new Error(`Sound of type "${type}" doesn't exist.`);
+		}
+
+		// 音频还没加载好（或加载失败）时直接跳过
+		if (!source.buffers || !source.buffers.length) {
+			return;
 		}
 
 		const initialVolume = source.volume;
@@ -2324,8 +2687,9 @@ const bgmSoundManager = {
 				const promise = fetch(fileURL)
 					.then(checkStatus)
 					.then(response => response.arrayBuffer())
-					.then(data => new Promise(resolve => {
-						this.ctx.decodeAudioData(data, resolve);
+					.then(data => new Promise((resolve, reject) => {
+						// 解码失败也要 reject，否则加载界面会一直卡住
+						this.ctx.decodeAudioData(data, resolve, reject);
 					}));
 
 				filePromises.push(promise);
@@ -2416,7 +2780,7 @@ if (IS_HEADER) {
 	init();
 } else {
 	// Allow status to render, then preload assets and start app.
-	setLoadingStatus('献给你爱的TA ❤');
+	setLoadingStatus('献给最爱的你 ❤️');
 	setTimeout(() => {
 		soundManager.preload()
 		.then(
@@ -2428,6 +2792,8 @@ if (IS_HEADER) {
 				return Promise.reject(reason);
 			}
 		);
-		bgmSoundManager.playAudio()
+		bgmSoundManager.playAudio().catch(() => {
+			// 背景音乐加载失败不影响烟花
+		});
 	}, 0);
 }
