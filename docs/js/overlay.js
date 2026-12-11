@@ -462,6 +462,11 @@
 
 	resize();
 
+	// 字体到位后重画一次：倒计时数字用的是 Russo One，字体没加载完时画出来的是备用字体
+	if (document.fonts && document.fonts.load) {
+		document.fonts.load('32px "Russo One"').then(renderText, function () {});
+	}
+
 	// 元旦期间打开页面：直接放小弹幕和庆祝动画（零点齐射只留给跨年那一刻）
 	if (!getPhase(now()).counting) {
 		wasCounting = false;

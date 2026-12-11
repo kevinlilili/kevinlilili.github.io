@@ -911,6 +911,7 @@ function init() {
 	setTimeout(()=>{
 		// Remove loading state
 		document.querySelector('.loading-init').remove();
+		performance.mark('stage-ready');
 		appNodes.stageContainer.classList.remove('remove');
 		// 舞台从隐藏变成显示后，按钮位置和天际线高度才是真的
 		measureControls();
@@ -963,7 +964,7 @@ function init() {
 		// 告诉后加载的脚本（手绘烟花）菜单已经就绪
 		window.__fireworksReady = true;
 		window.dispatchEvent(new Event('fireworks-ready'));
-	},1500)
+	},600)
 
 }
 
@@ -2581,6 +2582,9 @@ const soundManager = {
 			Promise.all(filePromises)
 				.then(buffers => {
 					source.buffers = buffers;
+				})
+				.catch(() => {
+					// 这个音效加载失败：以后静音，不影响其他音效
 				});
 		});
 
@@ -2715,6 +2719,9 @@ const bgmSoundManager = {
 			Promise.all(filePromises)
 				.then(buffers => {
 					source.buffers = buffers;
+				})
+				.catch(() => {
+					// 这个音效加载失败：以后静音，不影响其他音效
 				});
 		});
 
@@ -2795,21 +2802,18 @@ function setLoadingStatus(status) {
 if (IS_HEADER) {
 	init();
 } else {
-	// Allow status to render, then preload assets and start app.
+	// 加载提示先画出来。舞台不等音频：音效在后台加载，没加载好的先静音；
+	// 背景音乐有 800 多 KB，推迟几秒再下载，不和首屏抢带宽。
 	setLoadingStatus('献给最爱的你 ❤️');
 	setTimeout(() => {
-		soundManager.preload()
-		.then(
-			init,
-			reason => {
-				// Codepen preview doesn't like to load the audio, so just init to fix the preview for now.
-				init();
-				// setLoadingStatus('Error Loading Audio');
-				return Promise.reject(reason);
-			}
-		);
-		bgmSoundManager.playAudio().catch(() => {
-			// 背景音乐加载失败不影响烟花
+		init();
+		soundManager.preload().catch(() => {
+			// 音效加载失败不影响烟花
 		});
+		setTimeout(() => {
+			bgmSoundManager.playAudio().catch(() => {
+				// 背景音乐加载失败不影响烟花
+			});
+		}, 2500);
 	}, 0);
 }
