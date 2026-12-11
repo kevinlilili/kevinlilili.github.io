@@ -51,7 +51,7 @@
         <div class="canvas-container">
             <canvas id="trails-canvas"></canvas>
             <canvas id="main-canvas"></canvas>
-            <!-- 倒计时和漂浮粒子都画在这一张上（js/overlay.js） -->
+            <!-- 倒计时画在这一张上（js/overlay.js） -->
             <canvas id="overlay-canvas"></canvas>
             <!-- 底部城市天际线 + 天台上的两个人：纯展示，不拦截点击 -->
             <div class="skyline" aria-hidden="true"></div>
@@ -86,6 +86,10 @@
                     <div class="form-option form-option--select">
                         <label class="shell-type-label">烟花类型</label>
                         <select class="shell-type"></select>
+                    </div>
+                    <div class="form-option form-option--button">
+                        <label class="draw-shell-label">手绘烟花</label>
+                        <button type="button" class="draw-shell-btn">画一个</button>
                     </div>
                     <div class="form-option form-option--select">
                         <label class="shell-size-label">烟花大小</label>
@@ -123,10 +127,6 @@
                         <label class="long-exposure-label">打开快门</label>
                         <input class="long-exposure" type="checkbox"/>
                     </div>
-                    <div class="form-option form-option--checkbox">
-                        <label class="particles-label">漂浮粒子</label>
-                        <input class="particles" type="checkbox"/>
-                    </div>
                 </form>
 
                 <div class="credits">
@@ -158,6 +158,30 @@
 <script src="./vendor/Stage.js"></script>
 <script src="./vendor/MyMath.js"></script>
 <script src="./script.js"></script>
+<!-- 手绘烟花：画一个图案，保存后成为一种新的烟花（js/draw.js） -->
+<div class="draw is-hidden" id="draw" role="dialog" aria-modal="true" aria-label="手绘烟花">
+    <div class="draw__card">
+        <button type="button" class="draw__close" id="drawClose" aria-label="关闭">×</button>
+        <div class="draw__title">画一个图案</div>
+        <div class="draw__pad">
+            <canvas class="draw__canvas" id="drawCanvas" aria-label="画板"></canvas>
+        </div>
+        <div class="draw__hint" id="drawHint">一笔一笔画，烟花会沿着线条炸开</div>
+        <input class="draw__name" id="drawName" type="text" maxlength="8" placeholder="名字（可不填）" autocomplete="off" />
+        <div class="draw__actions">
+            <button type="button" class="draw__btn" id="drawUndo">撤销</button>
+            <button type="button" class="draw__btn" id="drawClear">清空</button>
+            <button type="button" class="draw__btn" id="drawPreview">预览</button>
+            <button type="button" class="draw__btn draw__btn--primary" id="drawSave">保存</button>
+        </div>
+        <div class="draw__saved" id="drawSaved" hidden>
+            <div class="draw__saved-title">我的图案 <span id="drawCount"></span></div>
+            <div class="draw__list" id="drawList"></div>
+        </div>
+    </div>
+</div>
+
 <script src="./js/overlay.js"></script>
+<script src="./js/draw.js"></script>
 </body>
 </html>

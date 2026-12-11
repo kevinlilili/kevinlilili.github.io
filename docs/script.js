@@ -141,7 +141,6 @@ const store = {
 			skyLighting: SKY_LIGHT_NORMAL + '',
 			hideControls: IS_HEADER,
 			longExposure: false,
-			particles: false,
 			scaleFactor: getDefaultScaleFactor()
 		}
 	},
@@ -185,11 +184,11 @@ const store = {
 					config.scaleFactor = data.scaleFactor;
 					break;
 				case '1.3':
+				case '1.4':
 					config.quality = data.quality;
 					config.size = data.size;
 					config.skyLighting = data.skyLighting;
 					config.scaleFactor = data.scaleFactor;
-					config.particles = !!data.particles;
 					break;
 				default:
 					throw new Error('version switch should be exhaustive');
@@ -221,13 +220,12 @@ const store = {
 		const config = this.state.config;
 		try {
 			localStorage.setItem('cm_fireworks_data', JSON.stringify({
-				schemaVersion: '1.3',
+				schemaVersion: '1.4',
 				data: {
 					quality: config.quality,
 					size: config.size,
 					skyLighting: config.skyLighting,
-					scaleFactor: config.scaleFactor,
-					particles: config.particles
+					scaleFactor: config.scaleFactor
 				}
 			}));
 		}
@@ -371,10 +369,6 @@ const helpContent = {
 	longExposure: {
 		header: '打开快门',
 		body: '实验效果可以保留长时间的光线，类似于保持相机快门打开。'
-	},
-	particles: {
-		header: '漂浮粒子',
-		body: '在屏幕上飘动的小圆点，默认关闭。'
 	}
 };
 
@@ -389,7 +383,6 @@ const nodeKeyToHelpKey = {
 	hideControlsLabel: 'hideControls',
 	fullscreenLabel: 'fullscreen',
 	longExposureLabel: 'longExposure',
-	particlesLabel: 'particles'
 };
 
 
@@ -407,6 +400,7 @@ const appNodes = {
 	soundBtnSVG: '.sound-btn use',
 	shellType: '.shell-type',
 	shellTypeLabel: '.shell-type-label',
+	drawShellBtn: '.draw-shell-btn',
 	shellSize: '.shell-size',
 	shellSizeLabel: '.shell-size-label',
 	quality: '.quality-ui',
@@ -427,8 +421,6 @@ const appNodes = {
 	fullscreenLabel: '.fullscreen-label',
 	longExposure: '.long-exposure',
 	longExposureLabel: '.long-exposure-label',
-	particles: '.particles',
-	particlesLabel: '.particles-label',
 	skyline: '.skyline',
 	couple: '.couple',
 
@@ -472,7 +464,6 @@ function renderApp(state) {
 	appNodes.hideControls.checked = state.config.hideControls;
 	appNodes.fullscreen.checked = state.fullscreen;
 	appNodes.longExposure.checked = state.config.longExposure;
-	appNodes.particles.checked = state.config.particles;
 	appNodes.scaleFactor.value = state.config.scaleFactor.toFixed(2);
 
 	appNodes.menuInnerWrap.style.opacity = state.openHelpTopic ? 0.12 : 1;
@@ -514,7 +505,6 @@ function getConfigFromDOM() {
 		finale: appNodes.finaleMode.checked,
 		skyLighting: appNodes.skyLighting.value,
 		longExposure: appNodes.longExposure.checked,
-		particles: appNodes.particles.checked,
 		hideControls: appNodes.hideControls.checked,
 		// Store value as number.
 		scaleFactor: parseFloat(appNodes.scaleFactor.value)
@@ -533,7 +523,6 @@ appNodes.autoLaunch.addEventListener('click', () => setTimeout(updateConfig, 0))
 appNodes.finaleMode.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.skyLighting.addEventListener('input', updateConfigNoEvent);
 appNodes.longExposure.addEventListener('click', () => setTimeout(updateConfig, 0));
-appNodes.particles.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.hideControls.addEventListener('click', () => setTimeout(updateConfig, 0));
 appNodes.fullscreen.addEventListener('click', () => setTimeout(toggleFullscreen, 0));
 // Changing scaleFactor requires triggering resize handling code as well.
@@ -812,7 +801,9 @@ const horsetailShell = (size=1) => {
 };
 
 function randomShellName() {
-	// 偶尔来一颗心形
+	// 偶尔来一颗手绘的，再偶尔来一颗心形
+	const customNames = Object.keys(customShellTypes);
+	if (customNames.length && Math.random() < 0.1) return customNames[(Math.random() * customNames.length) | 0];
 	if (Math.random() < 0.07) return 'Heart';
 	return Math.random() < 0.5 ? 'Crysanthemum' : shellNames[(Math.random() * (shellNames.length - 1) + 1) | 0 ];
 }
@@ -821,11 +812,11 @@ function randomShell(size) {
 	// Special selection for codepen header.
 	if (IS_HEADER) return randomFastShell()(size);
 	// Normal operation
-	return shellTypes[randomShellName()](size);
+	return (shellFactory(randomShellName()) || shellTypes.Random)(size);
 }
 
 function shellFromConfig(size) {
-	return shellTypes[shellNameSelector()](size);
+	return (shellFactory(shellNameSelector()) || shellTypes.Random)(size);
 }
 
 // Get a random shell, not including processing intensive varients
@@ -840,22 +831,36 @@ function randomFastShell() {
 			shellName = randomShellName();
 		}
 	}
-	return shellTypes[shellName];
+	return shellFactory(shellName) || shellTypes.Random;
 }
 
 
-// 心形：星星沿心形曲线向外飞，炸开后是一颗心
+// 形状烟花：星星沿着给定的点向外飞。点是 [x, y]，最远的点离中心为 1，y 向下为正。
+// 心形曲线上的点，炸开后是一颗心。
+const HEART_POINTS = (() => {
+	const count = 54;
+	const maxDist = 17.5;
+	const points = [];
+	for (let i = 0; i < count; i++) {
+		const t = i / count * PI_2;
+		const x = 16 * Math.pow(Math.sin(t), 3);
+		const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+		points.push([x / maxDist, y / maxDist]);
+	}
+	return points;
+})();
+
 const heartShell = (size=1) => ({
 	shellSize: size,
 	spreadSize: 300 + size * 110,
-	starCount: 54,
 	starLife: 1300 + size * 160,
 	starLifeVariation: 0.1,
 	color: COLOR.Pink,
 	glitter: 'light',
 	glitterColor: COLOR.White,
-	heart: true
+	shape: HEART_POINTS
 });
+
 
 const shellTypes = {
 	'Random': randomShell,
@@ -874,6 +879,16 @@ const shellTypes = {
 };
 
 const shellNames = Object.keys(shellTypes);
+
+// 用户手绘的烟花：名字 → 生成函数（js/draw.js 往里注册）
+const customShellTypes = {};
+
+// 按名字找烟花；手绘的被删掉了或名字不对时返回 null
+function shellFactory(name) {
+	// 只认自己注册过的名字，不碰对象原型上的 toString 之类
+	if (name.indexOf('custom:') === 0) return customShellTypes[name] || null;
+	return Object.prototype.hasOwnProperty.call(shellTypes, name) ? shellTypes[name] : null;
+}
 
 // 烟花类型在菜单里显示的中文名（选项的值仍是英文，内部逻辑不变）
 const shellLabels = {
@@ -945,6 +960,9 @@ function init() {
 		// Apply initial config
 		configDidUpdate();
 		showHello();
+		// 告诉后加载的脚本（手绘烟花）菜单已经就绪
+		window.__fireworksReady = true;
+		window.dispatchEvent(new Event('fireworks-ready'));
 	},1500)
 
 }
@@ -1083,7 +1101,7 @@ function seqPyramid() {
 		const isRandom = shellNameSelector() === 'Random';
 		let shellType = isRandom
 			? useSpecial ? randomSpecialShell : randomMainShell
-			: shellTypes[shellNameSelector()];
+			: shellFactory(shellNameSelector()) || shellTypes.Random;
 		const shell = new Shell(shellType(useSpecial ? largeSize : smallSize));
 		const height = x <= 0.5 ? x / 0.5 : (1 - x) / 0.5;
 		shell.launch(x, useSpecial ? 0.75 : height * 0.42);
@@ -1127,7 +1145,7 @@ function seqSmallBarrage() {
 		const isRandom = shellNameSelector() === 'Random';
 		let shellType = isRandom
 			? useSpecial ? randomSpecialShell : randomMainShell
-			: shellTypes[shellNameSelector()];
+			: shellFactory(shellNameSelector()) || shellTypes.Random;
 		const shell = new Shell(shellType(shellSize));
 		const height = (Math.cos(x*5*Math.PI + PI_HALF) + 1) / 2;
 		shell.launch(x, height * 0.75);
@@ -2230,17 +2248,15 @@ class Shell {
 				color = this.color;
 			}
 
-			// 心形：每颗星的方向和速度都取自心形曲线
-			if (this.heart) {
-				const count = this.starCount;
-				const maxDist = 17.5;
-				for (let i = 0; i < count; i++) {
-					const t = i / count * PI_2;
-					const hx = 16 * Math.pow(Math.sin(t), 3);
-					const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
-					starFactory(Math.atan2(hx, hy), Math.sqrt(hx * hx + hy * hy) / maxDist);
+			// 形状烟花（心形、手绘）：每颗星朝形状上自己那个点的方向飞
+			if (this.shape) {
+				for (let i = 0; i < this.shape.length; i++) {
+					const px = this.shape[i][0];
+					const py = this.shape[i][1];
+					starFactory(Math.atan2(px, py), Math.sqrt(px * px + py * py));
 				}
 			}
+			// Rings have positional randomness, but are rotated randomly
 			// Rings have positional randomness, but are rotated randomly
 			else if (this.ring) {
 				const ringStartAngle = Math.random() * Math.PI;

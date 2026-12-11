@@ -597,3 +597,286 @@ body {
   mix-blend-mode: screen;
 }
 
+/* 手绘烟花弹窗：沿用欢迎弹窗的深色玻璃卡片 + 金色描边 */
+.draw {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  display: -webkit-box;
+  display: flex;
+  -webkit-box-align: center;
+          align-items: center;
+  -webkit-box-pack: center;
+          justify-content: center;
+  padding: 20px;
+  background-color: rgba(0, 0, 0, 0.5);
+  opacity: 1;
+  visibility: visible;
+  -webkit-transition: opacity 0.3s ease, visibility 0.3s;
+  transition: opacity 0.3s ease, visibility 0.3s;
+}
+.draw.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.draw__card {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 26px 20px 20px;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(30, 24, 22, 0.92), rgba(12, 10, 12, 0.9));
+  border: 1px solid rgba(255, 190, 90, 0.4);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 46px rgba(255, 150, 50, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  color: rgba(255, 255, 255, 0.85);
+}
+.draw__title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: #ffc247;
+}
+.draw__close {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: rgba(255, 255, 255, 0.08);
+  font-size: 24px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  /* 样式表里所有元素都是 relative：标题在按钮后面，会盖住按钮，点不到 */
+  z-index: 2;
+}
+.draw__close:hover, .draw__close:active {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+/* 窄屏：四周留白收紧一点，画板尽量大 */
+@media (max-width: 480px) {
+  .draw {
+    padding: 12px;
+  }
+  .draw__card {
+    padding: 22px 16px 16px;
+  }
+}
+
+.draw__pad {
+  /* 尽量大：跟着卡片宽度走，屏幕矮时收一点，至少 200 像素 */
+  width: max(200px, min(100%, 420px, calc(100vh - 340px)));
+  width: max(200px, min(100%, 420px, calc(100dvh - 340px)));
+  aspect-ratio: 1 / 1;
+  margin: 14px auto 0;
+  border-radius: 16px;
+  overflow: hidden;
+  background-color: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 190, 90, 0.22);
+}
+.draw__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.draw__hint {
+  min-height: 1.4em;
+  margin-top: 10px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.45);
+}
+.draw__hint.is-error {
+  color: #ff9a8a;
+}
+.draw__name {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background-color: rgba(0, 0, 0, 0.35);
+  font: inherit;
+  font-size: 15px;
+  text-align: center;
+  color: #fff;
+  outline: none;
+}
+.draw__name::placeholder {
+  color: rgba(255, 255, 255, 0.35);
+}
+.draw__name:focus {
+  border-color: rgba(255, 190, 90, 0.7);
+}
+.draw__actions {
+  display: -webkit-box;
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.draw__btn {
+  -webkit-box-flex: 1;
+          flex: 1;
+  padding: 9px 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.06);
+  font: inherit;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+  -webkit-transition: -webkit-transform 0.15s ease;
+  transition: transform 0.15s ease;
+}
+.draw__btn:active {
+  -webkit-transform: scale(0.96);
+          transform: scale(0.96);
+}
+.draw__btn--primary {
+  border: none;
+  font-weight: 700;
+  color: #3a1d00;
+  background: linear-gradient(180deg, #ffe08a, #ffb23f 55%, #ff8a3d);
+  box-shadow: 0 4px 16px rgba(255, 140, 40, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+.draw__btn:focus-visible, .draw__close:focus-visible, .draw__chip-pick:focus-visible, .draw__chip-del:focus-visible {
+  outline: 2px solid rgba(255, 190, 90, 0.85);
+  outline-offset: 2px;
+}
+.draw__saved {
+  margin-top: 16px;
+  text-align: left;
+}
+.draw__saved[hidden] {
+  display: none;
+}
+.draw__saved-title {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.45);
+}
+.draw__list {
+  display: -webkit-box;
+  display: flex;
+  -webkit-box-orient: horizontal;
+  -webkit-box-direction: normal;
+          flex-flow: row wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.draw__chip {
+  display: -webkit-inline-box;
+  display: inline-flex;
+  -webkit-box-align: center;
+          align-items: center;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background-color: rgba(0, 0, 0, 0.3);
+}
+.draw__chip.is-active {
+  border-color: rgba(255, 190, 90, 0.85);
+}
+.draw__chip-pick {
+  display: -webkit-inline-box;
+  display: inline-flex;
+  -webkit-box-align: center;
+          align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 4px 0 6px;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.82);
+  cursor: pointer;
+}
+.draw__chip canvas {
+  width: 28px;
+  height: 28px;
+}
+.draw__chip-del {
+  width: 30px;
+  height: 100%;
+  border: none;
+  background: none;
+  font-size: 16px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+}
+.draw__chip-del:hover, .draw__chip-del:active {
+  color: #ff9a8a;
+}
+/* 设置面板里的入口 */
+.menu .form-option--button button {
+  display: block;
+  width: 50%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 190, 90, 0.6);
+  background-color: transparent;
+  font-size: 1rem;
+  font-family: "Russo One", arial, sans-serif;
+  letter-spacing: 0.06em;
+  color: #ffc247;
+  cursor: pointer;
+}
+.menu .form-option--button button:hover, .menu .form-option--button button:active {
+  background-color: rgba(255, 190, 90, 0.12);
+}
+/* 保存成功后的提示 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  max-width: calc(100vw - 48px);
+  padding: 10px 18px;
+  overflow: hidden;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 190, 90, 0.45);
+  background-color: rgba(20, 16, 16, 0.92);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #ffd98a;
+  pointer-events: none;
+  opacity: 0;
+  -webkit-transform: translate(-50%, 12px);
+          transform: translate(-50%, 12px);
+  -webkit-transition: opacity 0.3s ease, -webkit-transform 0.3s ease;
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.toast.is-visible {
+  opacity: 1;
+  -webkit-transform: translate(-50%, 0);
+          transform: translate(-50%, 0);
+}
+
+

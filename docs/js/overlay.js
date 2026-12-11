@@ -1,5 +1,5 @@
 /**
- * 顶部叠加层：新年倒计时 / 祝福语 + 可选的漂浮粒子（设置里默认关闭）。
+ * 顶部叠加层：新年倒计时 / 祝福语。
  *
  * 文字先画到离屏画布，内容变了才贴到主画布：辉光、渐变这些效果不用每帧重算，
  * 叠加层也只保留一张全屏 canvas（原来有三张，都带 mix-blend-mode: lighten）。
@@ -29,8 +29,6 @@
 	}
 
 	function resize() {
-		var oldW = viewW;
-		var oldH = viewH;
 		viewW = window.innerWidth;
 		viewH = window.innerHeight;
 		// 高分屏按 2 倍渲染就够清晰，再高只会多耗性能
@@ -40,19 +38,6 @@
 		canvas.style.width = viewW + 'px';
 		canvas.style.height = viewH + 'px';
 		safeTop = readSafeTop();
-
-		if (particlesEnabled && viewW > 0 && viewH > 0) {
-			if (!particles.length || !oldW || !oldH) {
-				createParticles();
-			}
-			else {
-				// 视口变了（转屏、地址栏伸缩）：按比例把粒子挪进新的可视范围
-				particles.forEach(function (particle) {
-					particle.x = particle.x / oldW * viewW;
-					particle.y = particle.y / oldH * viewH;
-				});
-			}
-		}
 
 		renderText();
 	}
@@ -400,96 +385,16 @@
 		}, BARRAGE_INTERVAL);
 	}
 
-	// ---------- 漂浮粒子（设置里默认关闭） ----------
-
-	var PARTICLE_COUNT = 12;
-	var particles = [];
-	var particlesEnabled = false;
-
-	function randomBrightColor() {
-		return 'hsl(' + Math.floor(Math.random() * 360) + ', 95%, 65%)';
-	}
-
-	function createParticles() {
-		particles = [];
-		for (var i = 0; i < PARTICLE_COUNT; i++) {
-			particles.push({
-				x: Math.random() * viewW,
-				y: Math.random() * viewH,
-				vx: Math.random() * 2 - 1,
-				vy: Math.random() * 2 - 1,
-				radius: 1 + Math.random() * 3.5,
-				color: randomBrightColor()
-			});
-		}
-	}
-
-	function drawParticles(step) {
-		for (var i = 0; i < particles.length; i++) {
-			var particle = particles[i];
-			particle.x += particle.vx * step;
-			particle.y += particle.vy * step;
-
-			// 碰到边缘就反弹，并拉回屏幕内。
-			// 只翻转速度的话，屏幕外的粒子会原地来回抖，永远回不来。
-			var r = particle.radius;
-			if (particle.x < r) {
-				particle.x = r;
-				particle.vx = Math.abs(particle.vx);
-			}
-			else if (particle.x > viewW - r) {
-				particle.x = viewW - r;
-				particle.vx = -Math.abs(particle.vx);
-			}
-			if (particle.y < r) {
-				particle.y = r;
-				particle.vy = Math.abs(particle.vy);
-			}
-			else if (particle.y > viewH - r) {
-				particle.y = viewH - r;
-				particle.vy = -Math.abs(particle.vy);
-			}
-
-			ctx.fillStyle = particle.color;
-			ctx.beginPath();
-			ctx.arc(particle.x, particle.y, particle.radius, 0, Math.PI * 2);
-			ctx.fill();
-		}
-	}
-
-	// 跟随设置里的"漂浮粒子"开关
-	if (typeof store !== 'undefined') {
-		particlesEnabled = !!store.state.config.particles;
-		store.subscribe(function (state) {
-			var enabled = !!state.config.particles;
-			if (enabled && !particlesEnabled && viewW > 0 && viewH > 0) {
-				createParticles();
-			}
-			particlesEnabled = enabled;
-			needsDraw = true;
-		});
-	}
-
 	// ---------- 绘制 ----------
 
 	var lastSecond = -1;
 	var wasCounting = true;
 	var celebrateStart = 0;
 	var needsDraw = true;
-	// 粒子很慢，30 帧足够
-	var FRAME_INTERVAL = 1000 / 30;
-	var lastFrameAt = 0;
 
 	function draw(timestamp) {
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, viewW + 1, viewH + 1);
-
-		if (particlesEnabled) {
-			var elapsed = timestamp - lastFrameAt;
-			lastFrameAt = timestamp;
-			// 粒子速度以 60 帧为基准，换算成当前帧间隔对应的步长
-			drawParticles(Math.min(elapsed, 100) / (1000 / 60));
-		}
 
 		if (textHeight > 0) {
 			var pulse = 1;
@@ -526,9 +431,7 @@
 		if (document.hidden) return;
 		maybeStartMeteor(timestamp);
 		// 文字每秒才变一次，没有动画时不用重画
-		if (!needsDraw && !celebrateStart && !meteor) {
-			if (!particlesEnabled || timestamp - lastFrameAt < FRAME_INTERVAL - 1) return;
-		}
+		if (!needsDraw && !celebrateStart && !meteor) return;
 		draw(timestamp);
 	}
 
